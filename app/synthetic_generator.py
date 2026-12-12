@@ -1,109 +1,55 @@
-import random
+"""
+Live synthetic feed for the dashboard demo.
+
+Simulates a fresh service day with the same bus-by-bus model used for training
+and replays its stop events in arrival order, so each route's buses and
+headways stay consistent (no mixing of routes).
+
+    python -m app.synthetic_generator               # 1 event per second
+    python -m app.synthetic_generator --delay 0.2
+"""
+
+import argparse
 import time
-from datetime import datetime, timedelta
+from datetime import datetime
+
+import numpy as np
+
 from .database import create_db
 from .processor import process_event
-
-ROUTES = {
-    "E2": ["Harristown", "DCU", "Drumcondra", "OConnell_Street", "St_Stephens_Green", "Donnybrook", "Blackrock", "Dun_Laoghaire"],
-    "E1": ["Northwood", "DCU", "Drumcondra", "OConnell_Street", "St_Stephens_Green", "Donnybrook", "Bray"],
-    "46A": ["Phoenix_Park", "Heuston", "College_Green", "Donnybrook", "Blackrock"],
-    "39A": ["Blanchardstown", "Phibsborough", "OConnell_Street", "UCD"],
-}
-
-PASSENGER_BASE = {
-    "Harristown": 15,
-    "DCU": 35,
-    "Drumcondra": 25,
-    "OConnell_Street": 55,
-    "St_Stephens_Green": 45,
-    "Donnybrook": 30,
-    "Blackrock": 35,
-    "Dun_Laoghaire": 25,
-    "Northwood": 15,
-    "Bray": 20,
-    "Phoenix_Park": 10,
-    "Heuston": 30,
-    "College_Green": 40,
-    "Blanchardstown": 20,
-    "Phibsborough": 25,
-    "UCD": 30,
-}
+from .simulation import ROUTES, simulate_route_day
 
 
-def generate_event(prev_headway=None):
-    from datetime import datetime, timezone 
-    now = datetime.now(timezone.utc)
-
-    route_id = random.choice(list(ROUTES.keys()))
-    stops = ROUTES[route_id]
-
-    stop_sequence = random.randint(1, len(stops))
-    stop_name = stops[stop_sequence - 1]
-
-    # Headway behavior
-    if prev_headway is None:
-        headway_min = random.uniform(5, 15)
-    else:
-        drift = random.uniform(-3, 3)
-        headway_min = max(1.0, prev_headway + drift)
-
-    # Delay behavior
-    delay_sec = random.uniform(-30, 300)
-
-    # Passengers depend partly on stop + delay
-    base_passengers = PASSENGER_BASE.get(stop_name, 20)
-    waiting_passengers = max(0, int(random.gauss(base_passengers + delay_sec / 20, 10)))
-
-    # Dwell time depends on passengers
-    dwell_time_sec = max(10, int(waiting_passengers * random.uniform(1.5, 3.0)))
-
-    actual_arrival = now + timedelta(seconds=delay_sec)
-    actual_departure = actual_arrival + timedelta(seconds=dwell_time_sec)
-
-    # Simple schedule assumption
-    scheduled_arrival = now
-
-    event = {
-        "route_id": route_id,
-        "bus_id": f"BUS_{random.randint(100, 999)}",
-        "bus_name": f"{route_id}_Bus",
-        "stop_sequence": stop_sequence,
-        "stop_name": stop_name,
-        "scheduled_arrival": scheduled_arrival,
-        "actual_arrival": actual_arrival,
-        "delay_sec": delay_sec,
-        "waiting_passengers": waiting_passengers,
-        "dwell_time_sec": dwell_time_sec,
-        "actual_departure": actual_departure,
-        "headway_min": headway_min,
-        "hour": actual_arrival.hour,
-    }
-
-    return event, headway_min
+def live_events(seed: int | None = None):
+    rng = np.random.default_rng(seed)
+    day = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    events = []
+    for route_id in ROUTES:
+        events.extend(simulate_route_day(route_id, day, rng))
+    events.sort(key=lambda e: e["actual_arrival"])
+    yield from events
 
 
-def stream_live(generator_delay=1.0):
+def stream_live(generator_delay: float = 1.0, use_ai: bool = True):
     create_db()
     print("Starting LIVE synthetic stream...")
 
-    prev_headway = None
-
-    while True:
-        event, prev_headway = generate_event(prev_headway)
-        processed = process_event(event)
-
+    for event in live_events():
+        processed = process_event(event, use_ai=use_ai)
+        headway = processed["headway_min"]
+        headway_txt = "first bus" if headway is None else f"{headway:.1f} min"
         print(
-            f"[{processed['route_id']}] {processed['stop_name']} | "
-            f"headway={processed['headway_min']:.2f} | "
-            f"status={processed['status']} | "
-            f"prob={processed['bunching_probability']:.2f} | "
+            f"[{processed['route_id']}] {processed['stop_name']:<20} "
+            f"headway={headway_txt:<10} status={processed['status']:<9} "
+            f"p(bunch ahead)={processed['bunching_probability']:.2f} "
             f"action={processed['recommended_action']}"
-            f"AI: {processed.get('ai_explanation','NOT AVAILABLE' )}\n"
         )
-
         time.sleep(generator_delay)
 
 
 if __name__ == "__main__":
-    stream_live()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--delay", type=float, default=1.0, help="seconds between events")
+    parser.add_argument("--no-ai", action="store_true", help="skip Gemini explanations")
+    args = parser.parse_args()
+    stream_live(args.delay, use_ai=not args.no_ai)

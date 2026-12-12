@@ -1,9 +1,12 @@
 pandas
 numpy
 scikit-learn
-plotly
-gradio
+joblib
+sqlalchemy
 fastapi
 uvicorn
-google-generativeai
+requests
+plotly
+gradio
+google-genai
 python-dotenv

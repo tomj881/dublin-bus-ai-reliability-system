@@ -1,4 +1,8 @@
-from .config import GEMINI_API_KEY
+import logging
+
+from .config import GEMINI_API_KEY, PREDICTION_HORIZON_STOPS
+
+log = logging.getLogger(__name__)
 
 
 def template_explanation(record):
@@ -8,33 +12,27 @@ def template_explanation(record):
     headway = float(record.get("headway_min", 0) or 0)
     prob = float(record.get("bunching_probability", 0) or 0)
     hold = int(record.get("hold_time_sec", 0) or 0)
+    ahead = f"within the next {PREDICTION_HORIZON_STOPS} stops"
 
     if action == "HOLD_BUS":
         return (
-            f"Service compression detected on route {route} at {stop}. "
-            f"Headway is {headway:.2f} minutes with bunching probability {prob:.2f}. "
-            f"Holding the bus for {hold} seconds is recommended to restore spacing."
+            f"Route {route} at {stop}: headway to the bus in front is {headway:.1f} min and "
+            f"the model gives a {prob:.0%} chance of bunching {ahead}. "
+            f"Holding this bus for {hold} seconds is recommended to restore spacing."
         )
-    elif action == "MONITOR":
+    if action == "MONITOR":
         return (
-            f"Emerging instability detected on route {route} at {stop}. "
-            f"Headway is {headway:.2f} minutes with bunching probability {prob:.2f}. "
-            f"Monitoring is recommended."
+            f"Route {route} at {stop}: headway is {headway:.1f} min with a {prob:.0%} chance "
+            f"of bunching {ahead}. Monitor this pair of buses."
         )
-    else:
-        return (
-            f"Service is stable on route {route} at {stop}. "
-            f"Headway is {headway:.2f} minutes and bunching probability is {prob:.2f}. "
-            f"No immediate action is required."
-        )
+    return (
+        f"Route {route} at {stop}: headway is {headway:.1f} min and the chance of bunching "
+        f"{ahead} is {prob:.0%}. No action needed."
+    )
 
 
 def explain(record):
-    print("AI DEBUG: entered explain()")
-    print("AI DEBUG: key present =", bool(GEMINI_API_KEY))
-
     if not GEMINI_API_KEY:
-        print("AI DEBUG: no API key")
         return template_explanation(record)
 
     try:
@@ -45,14 +43,13 @@ def explain(record):
         prompt = f"""
 You are an operations control assistant for a city bus network.
 
-Analyze the situation and explain it like a professional transport controller.
-
-Focus on:
+Explain the situation like a professional transport controller, in 2-3 sentences:
 1. What is happening
-2. Why it is happening
+2. Why it is likely happening
 3. What action should be taken and why
 
-Keep it concise, specific, and operational.
+The bunching probability is the model's estimate that this bus will be bunched
+with the bus in front within the next {PREDICTION_HORIZON_STOPS} stops.
 
 DATA:
 Route: {record.get('route_id')}
@@ -61,32 +58,23 @@ Delay (sec): {record.get('delay_sec')}
 Headway (min): {record.get('headway_min')}
 Passengers waiting: {record.get('waiting_passengers')}
 Dwell time (sec): {record.get('dwell_time_sec')}
-Status: {record.get('status')}
-Bunching probability: {record.get('bunching_probability')}
+Current status: {record.get('status')}
+Bunching probability (next {PREDICTION_HORIZON_STOPS} stops): {record.get('bunching_probability')}
 Risk band: {record.get('risk_band')}
 Recommended action: {record.get('recommended_action')}
 Hold time (sec): {record.get('hold_time_sec')}
 Priority: {record.get('priority_level')}
 """
 
-        print("AI DEBUG: calling Gemini...")
-
         response = client.models.generate_content(
             model="gemini-2.5-flash",
             contents=prompt,
         )
-
         text = getattr(response, "text", None)
-        print("AI DEBUG: raw response =", text)
-
         if text and text.strip():
             return text.strip()
-
-        print("AI DEBUG: empty response -> fallback")
         return template_explanation(record)
 
-    except Exception as e:
-        print("AI DEBUG: error =", e)
+    except Exception as e:  # network errors, quota, missing package
+        log.warning("Gemini explanation failed, using template: %s", e)
         return template_explanation(record)
-
-    
