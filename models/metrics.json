@@ -1,0 +1,30 @@
+{
+  "chosen_model": "gradient_boosting",
+  "horizon_stops": 2,
+  "features": [
+    "headway_min",
+    "headway_change_min",
+    "delay_sec",
+    "waiting_passengers",
+    "dwell_time_sec",
+    "stops_remaining",
+    "hour"
+  ],
+  "test_rows": 20825,
+  "bunching_ahead_rate": 0.201,
+  "model": {
+    "precision": 0.822,
+    "recall": 0.814,
+    "roc_auc": 0.964,
+    "pr_auc": 0.903
+  },
+  "persistence_baseline": {
+    "precision": 0.888,
+    "recall": 0.726
+  },
+  "new_bunching_events": 1149,
+  "new_bunching_caught_by_model": 369,
+  "new_bunching_recall": 0.321,
+  "early_alerts_raised": 725,
+  "early_alert_precision": 0.509
+}

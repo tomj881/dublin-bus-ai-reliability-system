@@ -1,25 +1,34 @@
-print("TOP OF train_model.py")
+"""
+Train the early-warning model and print an honest evaluation.
+
+    python -m app.generate_data   # once, to create the dataset
+    python -m app.train_model
+"""
 
 from .model import train_and_save_model
 
-print("IMPORT SUCCESS")
+
+def _row(name: str, scores: dict) -> str:
+    return (f"  {name:<22} precision {scores['precision']:.2f}   "
+            f"recall {scores['recall']:.2f}")
 
 
 def main():
-    print("INSIDE MAIN")
+    _, m = train_and_save_model()
 
-    try:
-        model, metrics = train_and_save_model()
-
-        print("\nMODEL TRAINED AND SAVED")
-        print("\nAccuracy:", metrics.get("accuracy", "N/A"))
-        print("\nConfusion Matrix:")
-        print(metrics.get("confusion_matrix", "N/A"))
-        print("\nClassification Report:")
-        print(metrics.get("classification_report", "N/A"))
-
-    except Exception as e:
-        print("\nERROR IN TRAINING:", str(e))
+    print(f"\nChosen model: {m['chosen_model']}")
+    print(f"Test set: {m['test_rows']:,} stop events, "
+          f"{m['bunching_ahead_rate']:.0%} bunched {m['horizon_stops']} stops later\n")
+    print("Predicting bunching", m["horizon_stops"], "stops ahead:")
+    print(_row("Model", m["model"]))
+    print(_row("Persistence baseline", m["persistence_baseline"]))
+    print(f"  Model ROC-AUC {m['model']['roc_auc']:.2f}   PR-AUC {m['model']['pr_auc']:.2f}\n")
+    print("Early warnings (bus looks fine now, bunched later):")
+    print(f"  {m['new_bunching_events']:,} such events in the test days")
+    print(f"  Model caught {m['new_bunching_caught_by_model']:,} "
+          f"({m['new_bunching_recall']:.0%}); the baseline catches none by definition")
+    print(f"  Early alerts raised: {m['early_alerts_raised']:,}, "
+          f"of which {m['early_alert_precision']:.0%} were followed by bunching")
 
 
 if __name__ == "__main__":
